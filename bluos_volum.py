@@ -218,6 +218,29 @@ class Brain:
         self.guard = None
         self.pending = None       # {"input", "t", "via"}: bytte vi har reagert på, venter bekreftelse fra andre kanal
         self.last_vol = None      # sist kjente volum (DALI-skala)
+        self.own_change = None    # {"vol", "until"}: volum vi satte selv før et bytte fra appen; ikke husk det
+
+    def play_bluos(self):
+        """Bytt til BluOS fra appen: sett BluOS-volumet FØRST og start avspilling etterpå, så det aldri
+        spilles høyt. (DALI-inngangene som HDMI kan ikke velges via BluOS-API-et.)"""
+        scale = cfg["skala"]
+        with self.lock:
+            b = self.bluos_input
+            if not b:
+                raise RuntimeError("kjenner ikke BluOS-inngangen ennå")
+            if self.current == b:
+                return f"{b} er allerede aktiv"
+            target = volumes.get(b, self.last_vol)
+            cap = cfg["tak"].get(b)
+            if target is not None and cap is not None and target > cap:
+                target = cap
+            if cfg["aktiv"] and target is not None and target != self.last_vol:
+                self.player.set_volume(target * scale)
+                self.own_change = {"vol": target, "until": time.time() + 10}
+                self.last_vol = target
+            self.player.command("/Play")
+            log(f"Bytter til {b} fra appen (volum {target} satt først)")
+            return "ok"
 
     def reset(self):
         with self.lock:
@@ -235,7 +258,8 @@ class Brain:
                 self.inputs, self.bluos_input = info["inputs"], info["bluos_input"]
                 with lock:
                     STATE.update(connected=True, player=info["name"], ip=self.player.ip,
-                                 inputs=info["inputs"], last_event=time.time())
+                                 inputs=info["inputs"], bluos_input=info["bluos_input"],
+                                 last_event=time.time())
             if self.current is None:
                 if via != "SyncStatus" or inp is None:
                     return  # start alltid fra SyncStatus, som kjenner alle innganger
@@ -273,6 +297,9 @@ class Brain:
                 return
             if g and vol == g["target"]:
                 return  # vårt eget volum som kommer tilbake på den andre kanalen
+            oc = self.own_change
+            if oc and time.time() < oc["until"] and vol == oc["vol"]:
+                return  # volumet vi senket før et bytte fra appen; tilhører ikke denne inngangen
             remember(inp, vol, "")
 
     def _follow_up(self, g):
@@ -365,9 +392,13 @@ def warm_loop(player):
             player.warm_up()
 
 
+BRAIN = None  # settes av watch_loop; brukes av UI-et for bytte fra appen
+
+
 def watch_loop():
+    global BRAIN
     player = Player(cfg["ip"], cfg["port"])
-    brain = Brain(player)
+    brain = BRAIN = Brain(player)
     etag, name = None, None
     log(f"Starter. Lagrede volumer: {volumes or 'ingen ennå'}. Tak: {cfg['tak'] or 'ingen'}")
     threading.Thread(target=status_loop, args=(player, brain), daemon=True).start()
@@ -449,6 +480,14 @@ class UI(BaseHTTPRequestHandler):
             if on_show_request:
                 on_show_request()
             return self.send(200, '{"ok": true}')
+        if self.path == "/api/play-bluos":
+            try:
+                if BRAIN is None:
+                    raise RuntimeError("ikke koblet til ennå")
+                return self.send(200, json.dumps({"ok": True, "melding": BRAIN.play_bluos()}, ensure_ascii=False))
+            except Exception as e:
+                log(f"Kunne ikke bytte til BluOS: {e}")
+                return self.send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
         if self.path == "/api/quit":  # en ny versjon ber den gamle om å avslutte før oppdatering
             self.send(200, '{"ok": true}')
             if on_quit_request:

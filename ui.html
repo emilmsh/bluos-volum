@@ -61,6 +61,7 @@
   <section class="now">
     <span class="label">Inngang</span><span class="big" id="input">–</span>
     <span class="label">Volum</span><span class="big" id="volume">–</span>
+    <button id="playBluos" style="margin-left:auto" hidden title="Setter BluOS-volumet først, starter avspilling etterpå">Bytt til BluOS</button>
   </section>
 
   <section>
@@ -136,6 +137,9 @@ async function refresh() {
   $("player").textContent = s.player ? `${s.player} · ${s.ip}` : "Leter etter anlegget …";
   $("input").textContent = s.input ?? "–";
   $("volume").textContent = s.volume ?? "–";
+  const pb = $("playBluos");
+  pb.hidden = !(s.connected && s.bluos_input && s.input && s.input !== s.bluos_input);
+  pb.textContent = `Bytt til ${s.bluos_input || "BluOS"}`;
   if (!dirty) $("aktiv").checked = s.aktiv;
   renderRows(s);
   const pre = $("log"), atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
@@ -164,6 +168,17 @@ $("save").addEventListener("click", async () => {
 });
 
 refresh();
+$("playBluos").addEventListener("click", async () => {
+  const pb = $("playBluos");
+  pb.disabled = true;
+  try {
+    const r = await fetch("/api/play-bluos", { method: "POST" });
+    if (!r.ok) alert("Kunne ikke bytte: " + ((await r.json()).error || r.status));
+  } catch (e) { alert("Kunne ikke bytte: " + e); }
+  setTimeout(() => { pb.disabled = false; }, 2000);
+  refresh();
+});
+
 setInterval(refresh, 1000);
 </script>
 </body>
