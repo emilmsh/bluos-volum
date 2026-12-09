@@ -42,6 +42,8 @@ STATE_FILE = DATA_DIR / "volumer.json"
 UI_FILE = RES_DIR / "ui.html"
 UI_PORT = 8765
 GUARD_SECONDS = 30  # hvor lenge etter et bytte vi passer på at Sound Hub-en ikke tar tilbake gammelt volum
+RESEND_AT = (2, 4, 6)  # sekunder etter bytte: send riktig volum på nytt (Sound Hub-en tar ellers tilbake ~8 s)
+REVERT_CHECK_AT = 12   # når vi logger om tilbakehoppet kom
 
 DEFAULT_CONFIG = {
     "ip": "",                   # tom = finn spilleren automatisk; huskes og finnes på nytt hvis den endres
@@ -215,6 +217,7 @@ class Brain:
         self.bluos_input = None
         self.guard = None
         self.pending = None       # {"input", "t", "via"}: bytte vi har reagert på, venter bekreftelse fra andre kanal
+        self.last_vol = None      # sist kjente volum (DALI-skala)
 
     def reset(self):
         with self.lock:
@@ -252,6 +255,7 @@ class Brain:
                 self.pending = None
                 return  # denne meldingen kan ha volumet fra før vi rettet det; ikke tolk den
 
+            self.last_vol = vol
             if inp != self.current:
                 self._switch(via, inp, vol, t)
                 return
@@ -261,13 +265,39 @@ class Brain:
             if (g and cfg["aktiv"] and time.time() < g["until"] and vol == g["old"]
                     and g["left"] > 0 and abs(vol - g["target"]) > 1):
                 g["left"] -= 1
+                g["reverts"] += 1
                 got = self.player.set_volume(g["target"] * scale)
+                self.last_vol = g["target"]
                 log(f"  Sound Hub tok tilbake {vol}; satte {inp} til {g['target']} igjen "
                     f"(bekrefter {round(got / scale)}, meldt av {via})")
                 return
             if g and vol == g["target"]:
                 return  # vårt eget volum som kommer tilbake på den andre kanalen
             remember(inp, vol, "")
+
+    def _follow_up(self, g):
+        """Send riktig volum på nytt mens byttet pågår, så Sound Hub-en forhåpentlig ikke tar tilbake
+        det gamle etter ~8 s. Stopper hvis du endrer volumet selv eller bytter igjen."""
+        start = time.time()
+        sent = 0
+        for at in RESEND_AT:
+            time.sleep(max(0, start + at - time.time()))
+            with self.lock:
+                if self.guard is not g or self.current != g["input"]:
+                    return  # nytt bytte: ingenting å rapportere om dette
+                if self.last_vol != g["target"]:
+                    return  # du har endret volumet selv; ikke overstyr
+                try:
+                    self.player.set_volume(g["target"] * cfg["skala"])
+                    sent += 1
+                except Exception:
+                    pass
+        time.sleep(max(0, start + REVERT_CHECK_AT - time.time()))
+        with self.lock:
+            if self.guard is g:
+                result = ("kom likevel" if g["reverts"] else "uteble")
+                log(f"  Tilbakehopp etter byttet til {g['input']} {result} "
+                    f"(volumet sendt på nytt {sent} ganger)")
 
     def _switch(self, via, inp, vol, t_seen):
         scale = cfg["skala"]
@@ -284,9 +314,13 @@ class Brain:
         if target != vol:
             got = self.player.set_volume(target * scale)
             ms = (time.perf_counter() - t_seen) * 1000
-            self.guard = {"until": time.time() + GUARD_SECONDS, "old": vol, "target": target, "left": 3}
+            self.last_vol = target
+            g = {"until": time.time() + GUARD_SECONDS, "old": vol, "target": target, "left": 3,
+                 "reverts": 0, "input": inp}
+            self.guard = g
             log(f"Bytte: {prev} -> {inp} (meldt av {via}). Satte volum {vol} -> {target}"
                 f"{' (tak)' if capped else ''} på {ms:.0f} ms, spiller bekrefter {round(got / scale)}")
+            threading.Thread(target=self._follow_up, args=(g,), daemon=True).start()
         else:
             log(f"Bytte: {prev} -> {inp} (meldt av {via}). Volum {vol} er allerede riktig")
         remember(inp, target, "")
