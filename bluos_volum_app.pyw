@@ -94,7 +94,7 @@ def main():
 
     state = {"quitting": False}
     window = webview.create_window(
-        "BluOS-volum", svc.UI_URL, width=600, height=860, min_size=(420, 520),
+        "BluOS-volum", svc.UI_URL, width=540, height=590, min_size=(420, 400),
         hidden=hidden, background_color="#111315",
     )
 

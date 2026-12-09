@@ -9,37 +9,42 @@
           --ok:#4caf7d; --bad:#d9534f; --warn:#e0a83a; --accent:#6aa9ff; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--text);
-         font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width:760px; margin:0 auto; padding:28px 20px 40px; }
-  h1 { font-size:20px; margin:0 0 4px; font-weight:600; }
-  .sub { color:var(--muted); font-size:13px; }
-  header { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; margin-bottom:20px; }
-  .pill { display:inline-flex; align-items:center; gap:8px; padding:6px 12px; border-radius:999px;
-          background:var(--card); border:1px solid var(--line); font-size:13px; white-space:nowrap; }
-  .dot { width:9px; height:9px; border-radius:50%; background:var(--muted); }
+         font:14px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:640px; margin:0 auto; padding:12px 12px 14px; }
+  h1 { font-size:16px; margin:0; font-weight:600; }
+  .sub { color:var(--muted); font-size:12px; }
+  header { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:8px; }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px;
+          background:var(--card); border:1px solid var(--line); font-size:12px; white-space:nowrap; }
+  .dot { width:8px; height:8px; border-radius:50%; background:var(--muted); }
   .ok .dot { background:var(--ok); box-shadow:0 0 0 3px #4caf7d33; }
   .bad .dot { background:var(--bad); }
   .warn .dot { background:var(--warn); }
-  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:16px; }
-  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 12px; font-weight:600; }
-  .now { display:flex; gap:40px; }
-  .big { font-size:34px; font-weight:600; font-variant-numeric:tabular-nums; }
-  .label { color:var(--muted); font-size:13px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:8px; }
+  .now { display:flex; align-items:baseline; gap:8px; }
+  .big { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .label { color:var(--muted); font-size:12px; }
+  .now .label + .big { margin-right:18px; }
   table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
-  th { color:var(--muted); font-weight:500; font-size:13px; }
+  th, td { text-align:left; padding:2px 4px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; font-size:12px; padding-bottom:4px; }
+  tr:last-child td { border-bottom:0; }
   tr.active td:first-child { color:var(--accent); font-weight:600; }
-  tr.active td:first-child::after { content:"  ● aktiv"; font-size:12px; font-weight:400; }
-  input[type=number] { width:80px; background:var(--bg); color:var(--text); border:1px solid var(--line);
-         border-radius:6px; padding:5px 8px; font:inherit; font-variant-numeric:tabular-nums; }
+  tr.active td:first-child::after { content:"  ●"; font-size:11px; }
+  input[type=number] { width:60px; background:var(--bg); color:var(--text); border:1px solid var(--line);
+         border-radius:5px; padding:1px 6px; font:inherit; font-variant-numeric:tabular-nums; }
   input[type=number]:focus { outline:none; border-color:var(--accent); }
-  .row { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-top:14px; flex-wrap:wrap; }
-  button { background:var(--accent); color:#0b1320; border:0; border-radius:6px; padding:8px 16px;
+  .row { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px; flex-wrap:wrap; }
+  button { background:var(--accent); color:#0b1320; border:0; border-radius:5px; padding:4px 14px;
            font:inherit; font-weight:600; cursor:pointer; }
   button:disabled { opacity:.4; cursor:default; }
-  label.switch { display:flex; align-items:center; gap:8px; cursor:pointer; }
-  .hint { color:var(--muted); font-size:13px; }
-  pre { margin:0; max-height:280px; overflow:auto; font:12.5px/1.5 ui-monospace, Consolas, monospace;
+  label.switch { display:flex; align-items:center; gap:6px; cursor:pointer; }
+  .hint { color:var(--muted); font-size:12px; }
+  p.hint { margin:6px 0 0; }
+  details summary { cursor:pointer; color:var(--muted); font-size:12px; white-space:nowrap; overflow:hidden;
+                    text-overflow:ellipsis; list-style-position:inside; }
+  details[open] summary { margin-bottom:6px; }
+  pre { margin:0; max-height:160px; overflow:auto; font:12px/1.45 ui-monospace, Consolas, monospace;
         color:#c9ced4; white-space:pre-wrap; }
 </style>
 </head>
@@ -53,16 +58,12 @@
     <span class="pill" id="status"><span class="dot"></span><span id="statusText">Sjekker …</span></span>
   </header>
 
-  <section>
-    <h2>Nå</h2>
-    <div class="now">
-      <div><div class="label">Inngang</div><div class="big" id="input">–</div></div>
-      <div><div class="label">Volum</div><div class="big" id="volume">–</div></div>
-    </div>
+  <section class="now">
+    <span class="label">Inngang</span><span class="big" id="input">–</span>
+    <span class="label">Volum</span><span class="big" id="volume">–</span>
   </section>
 
   <section>
-    <h2>Volum per inngang</h2>
     <table>
       <thead><tr><th>Inngang</th><th>Husket nivå</th><th>Tak ved bytte</th></tr></thead>
       <tbody id="rows"></tbody>
@@ -71,13 +72,14 @@
       <label class="switch"><input type="checkbox" id="aktiv"> Styr volumet automatisk</label>
       <div><span class="hint" id="saveHint"></span> <button id="save" disabled>Lagre</button></div>
     </div>
-    <p class="hint">Tallene er i samme skala som på anlegget (0–50). Husket nivå oppdateres når du endrer volumet.
-      Tom tak-rute betyr ingen grense. Med automatikken av lytter tjenesten bare.</p>
+    <p class="hint">Skala 0–50 som på anlegget. Tomt tak = ingen grense.</p>
   </section>
 
   <section>
-    <h2>Logg</h2>
-    <pre id="log"></pre>
+    <details id="logBox">
+      <summary id="logLast">Logg</summary>
+      <pre id="log"></pre>
+    </details>
   </section>
 </main>
 <script>
@@ -138,6 +140,7 @@ async function refresh() {
   renderRows(s);
   const pre = $("log"), atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
   pre.textContent = s.log.join("\n");
+  $("logLast").textContent = "Logg — " + (s.log[s.log.length - 1] ?? "tom");
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
