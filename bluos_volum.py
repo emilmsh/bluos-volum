@@ -14,6 +14,7 @@ UI: http://127.0.0.1:8765 (bare tilgjengelig fra denne maskinen).
 Kun standardbiblioteket. Kjør:  python bluos_volum.py   Stopp med Ctrl+C.
 """
 
+import http.client
 import json
 import os
 import shutil
@@ -103,27 +104,61 @@ volumes = load_json(STATE_FILE, {})
 class Player:
     def __init__(self, ip, port):
         self.ip, self.port = ip, port
+        self._cmd = None                  # gjenbrukt forbindelse for kommandoer (sparer oppkobling)
+        self._cmd_lock = threading.Lock()
 
     def get(self, path, timeout=5):
         url = f"http://{self.ip}:{self.port}{path}"
         with urllib.request.urlopen(url, timeout=timeout) as r:
             return ET.fromstring(r.read())
 
+    def command(self, path):
+        """Send en kommando over en åpen forbindelse; kobler opp på nytt én gang hvis den er lukket."""
+        with self._cmd_lock:
+            for attempt in (1, 2):
+                try:
+                    if self._cmd is None or self._cmd.host != self.ip:
+                        self._cmd = http.client.HTTPConnection(self.ip, self.port, timeout=5)
+                    self._cmd.request("GET", path)
+                    return ET.fromstring(self._cmd.getresponse().read())
+                except (OSError, http.client.HTTPException):
+                    if self._cmd:
+                        self._cmd.close()
+                    self._cmd = None
+                    if attempt == 2:
+                        raise
+
+    def warm_up(self):
+        """Hold kommandoforbindelsen åpen, så et volumbytte slipper å vente på oppkobling."""
+        try:
+            self.command("/Volume")
+        except Exception:
+            pass
+
+    def status(self, etag=None, wait=30):
+        path = f"/Status?timeout={wait}" + (f"&etag={etag}" if etag else "")
+        root = self.get(path, timeout=wait + 10)
+        txt = lambda tag: (root.findtext(tag) or "").strip()
+        vol = txt("volume")
+        return {"etag": root.get("etag"), "title2": txt("title2"), "stream": txt("streamUrl"),
+                "volume": int(vol) if vol.lstrip("-").isdigit() else -1}
+
     def sync_status(self, etag=None, wait=30):
         path = f"/SyncStatus?timeout={wait}" + (f"&etag={etag}" if etag else "")
         root = self.get(path, timeout=wait + 10)
         src = root.find("externalSource")
+        items = src.findall("item") if src is not None else []
         return {
             "etag": root.get("etag"),
             "input": src.get("name") if src is not None else None,
-            "inputs": [i.get("name") for i in src.findall("item")] if src is not None else [],
+            "inputs": [i.get("name") for i in items],
+            "bluos_input": next((i.get("name") for i in items if i.get("isBluos") == "true"), None),
             "volume": int(root.get("volume", "-1")),
             "name": root.get("name"),
         }
 
     def set_volume(self, api_level):
-        root = self.get(f"/Volume?level={api_level}&tell_slaves=1")
-        return int(root.text)
+        return int(self.command(f"/Volume?level={api_level}&tell_slaves=1").text)
 
 
 def probe(ip, port):
@@ -169,11 +204,140 @@ def remember(inp, vol, why):
     log(f"Husker {inp} = {vol}{why}")
 
 
+class Brain:
+    """Tar imot meldinger fra begge lyttekanalene og reagerer på den som kommer først."""
+
+    def __init__(self, player):
+        self.player = player
+        self.lock = threading.Lock()
+        self.current = None       # aktiv inngang slik vi kjenner den
+        self.inputs = []
+        self.bluos_input = None
+        self.guard = None
+        self.pending = None       # {"input", "t", "via"}: bytte vi har reagert på, venter bekreftelse fra andre kanal
+
+    def reset(self):
+        with self.lock:
+            self.current = None
+
+    def report(self, via, inp, api_vol, info=None):
+        """via = 'Status' eller 'SyncStatus'. inp = inngang (None hvis kanalen ikke vet)."""
+        t = time.perf_counter()
+        scale = cfg["skala"]
+        if api_vol < 0:
+            return
+        vol = round(api_vol / scale)
+        with self.lock:
+            if info:  # fra SyncStatus: fullt bilde
+                self.inputs, self.bluos_input = info["inputs"], info["bluos_input"]
+                with lock:
+                    STATE.update(connected=True, player=info["name"], ip=self.player.ip,
+                                 inputs=info["inputs"], last_event=time.time())
+            if self.current is None:
+                if via != "SyncStatus" or inp is None:
+                    return  # start alltid fra SyncStatus, som kjenner alle innganger
+                log(f"Tilkoblet {info['name']} på {self.player.ip}. Inngang: {inp}, volum {vol}")
+                self.current = inp
+                with lock:
+                    STATE.update(input=inp, volume=vol)
+                remember(inp, vol, " (nåværende nivå ved oppstart)")
+                return
+            inp = inp or self.current
+            with lock:
+                STATE.update(input=inp, volume=vol, last_event=time.time())
+
+            p = self.pending
+            if p and inp == p["input"] and via != p["via"]:
+                log(f"  ({via} meldte samme bytte {(t - p['t']) * 1000:.0f} ms senere enn {p['via']})")
+                self.pending = None
+                return  # denne meldingen kan ha volumet fra før vi rettet det; ikke tolk den
+
+            if inp != self.current:
+                self._switch(via, inp, vol, t)
+                return
+
+            # Sound Hub-en tok tilbake volumet fra forrige inngang rett etter byttet: sett riktig igjen.
+            g = self.guard
+            if (g and cfg["aktiv"] and time.time() < g["until"] and vol == g["old"]
+                    and g["left"] > 0 and abs(vol - g["target"]) > 1):
+                g["left"] -= 1
+                got = self.player.set_volume(g["target"] * scale)
+                log(f"  Sound Hub tok tilbake {vol}; satte {inp} til {g['target']} igjen "
+                    f"(bekrefter {round(got / scale)}, meldt av {via})")
+                return
+            if g and vol == g["target"]:
+                return  # vårt eget volum som kommer tilbake på den andre kanalen
+            remember(inp, vol, "")
+
+    def _switch(self, via, inp, vol, t_seen):
+        scale = cfg["skala"]
+        prev, self.current, self.guard = self.current, inp, None
+        self.pending = {"input": inp, "t": t_seen, "via": via}
+        if inp in cfg["ignorer"] or not cfg["aktiv"]:
+            log(f"Bytte: {prev} -> {inp} (meldt av {via}; ikke styrt)")
+            return
+        target = volumes.get(inp, vol)
+        cap = cfg["tak"].get(inp)
+        capped = cap is not None and target > cap
+        if capped:
+            target = cap
+        if target != vol:
+            got = self.player.set_volume(target * scale)
+            ms = (time.perf_counter() - t_seen) * 1000
+            self.guard = {"until": time.time() + GUARD_SECONDS, "old": vol, "target": target, "left": 3}
+            log(f"Bytte: {prev} -> {inp} (meldt av {via}). Satte volum {vol} -> {target}"
+                f"{' (tak)' if capped else ''} på {ms:.0f} ms, spiller bekrefter {round(got / scale)}")
+        else:
+            log(f"Bytte: {prev} -> {inp} (meldt av {via}). Volum {vol} er allerede riktig")
+        remember(inp, target, "")
+
+
+def status_input(st, brain):
+    """Hvilken inngang /Status peker på, eller None hvis den ikke sier det sikkert."""
+    if not brain.inputs:
+        return None
+    if st["stream"].startswith("Capture:") and st["title2"] in brain.inputs:
+        return st["title2"]
+    if st["stream"] and not st["stream"].startswith("Capture:"):
+        return brain.bluos_input  # strømming (Spotify, radio …) går via BluOS-inngangen
+    return None
+
+
+def status_loop(player, brain):
+    etag = None
+    while True:
+        if not player.ip:
+            time.sleep(1)
+            continue
+        try:
+            st = player.status(etag)
+        except Exception:
+            etag = None
+            time.sleep(2)
+            continue
+        if st["etag"] == etag:
+            continue
+        etag = st["etag"]
+        try:
+            brain.report("Status", status_input(st, brain), st["volume"])
+        except Exception as e:
+            log(f"Feil ved behandling av /Status: {e}")
+
+
+def warm_loop(player):
+    while True:
+        time.sleep(20)
+        if player.ip:
+            player.warm_up()
+
+
 def watch_loop():
-    scale = cfg["skala"]
     player = Player(cfg["ip"], cfg["port"])
-    etag, current, name, guard = None, None, None, None
+    brain = Brain(player)
+    etag, name = None, None
     log(f"Starter. Lagrede volumer: {volumes or 'ingen ennå'}. Tak: {cfg['tak'] or 'ingen'}")
+    threading.Thread(target=status_loop, args=(player, brain), daemon=True).start()
+    threading.Thread(target=warm_loop, args=(player,), daemon=True).start()
 
     while True:
         if not player.ip:
@@ -199,56 +363,20 @@ def watch_loop():
                 elif not new_ip:
                     log("Fant ingen spiller. Prøver igjen om 30 s.")
                     time.sleep(30)
-            etag, current = None, None
+            etag = None
+            brain.reset()
             continue
 
         if st["etag"] == etag:
             continue  # tidsavbrudd uten endring
         etag = st["etag"]
         name = name or st["name"]
-        inp, api_vol = st["input"], st["volume"]
-        if inp is None or api_vol < 0:
+        if st["input"] is None:
             continue
-        vol = round(api_vol / scale)
-        with lock:
-            STATE.update(connected=True, player=st["name"], ip=player.ip, input=inp,
-                         volume=vol, inputs=st["inputs"], last_event=time.time())
-
-        if current is None:
-            log(f"Tilkoblet {st['name']} på {player.ip}. Inngang: {inp}, volum {vol}")
-            current = inp
-            remember(inp, vol, " (nåværende nivå ved oppstart)")
-            continue
-
-        if inp != current:
-            log(f"Bytte: {current} -> {inp} (volum nå {vol})")
-            current, guard = inp, None
-            if inp in cfg["ignorer"] or not cfg["aktiv"]:
-                continue
-            target = volumes.get(inp, vol)
-            cap = cfg["tak"].get(inp)
-            if cap is not None and target > cap:
-                log(f"  {inp}: {target} er over taket, bruker {cap}")
-                target = cap
-            if target != vol:
-                t0 = time.perf_counter()
-                got = player.set_volume(target * scale)
-                log(f"  Satte volum {vol} -> {target} for {inp} "
-                    f"({(time.perf_counter() - t0) * 1000:.0f} ms, spiller bekrefter {round(got / scale)})")
-                guard = {"until": time.time() + GUARD_SECONDS, "old": vol, "target": target, "left": 3}
-            remember(inp, target, "")
-            continue
-
-        # Sound Hub-en tok tilbake volumet fra forrige inngang rett etter byttet: sett riktig igjen.
-        if (guard and cfg["aktiv"] and time.time() < guard["until"] and vol == guard["old"]
-                and guard["left"] > 0 and abs(vol - guard["target"]) > 1):
-            guard["left"] -= 1
-            got = player.set_volume(guard["target"] * scale)
-            log(f"  Sound Hub tok tilbake {vol}; satte {inp} til {guard['target']} igjen "
-                f"(bekrefter {round(got / scale)})")
-            continue
-
-        remember(inp, vol, "")
+        try:
+            brain.report("SyncStatus", st["input"], st["volume"], info=st)
+        except Exception as e:
+            log(f"Feil ved behandling av /SyncStatus: {e}")
 
 
 on_show_request = None  # settes av Windows-appen
