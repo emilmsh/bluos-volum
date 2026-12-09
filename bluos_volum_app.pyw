@@ -60,17 +60,19 @@ def make_shortcut(lnk, extra_args=""):
     """Lag en Windows-snarvei (.lnk) som starter appen."""
     if FROZEN:
         target, args = Path(sys.executable), extra_args
+        icon_loc = f"{target},0"  # ikonet som er bakt inn i exe-en
     else:
         pythonw = Path(sys.executable).with_name("pythonw.exe")
         target = pythonw if pythonw.exists() else Path(sys.executable)
         args = f'"{Path(__file__).resolve()}" {extra_args}'.strip()
+        icon_loc = f"{ICO},0"
     ps = (
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);"
         "$s.TargetPath=$env:TGT;$s.Arguments=$env:ARGS;"
         "$s.WorkingDirectory=$env:DIR;$s.IconLocation=$env:ICO;$s.Description='BluOS-volum';$s.Save()"
     )
     env = {**os.environ, "LNK": str(lnk), "TGT": str(target), "ARGS": args,
-           "DIR": str(target.parent), "ICO": str(ICO)}
+           "DIR": str(target.parent), "ICO": icon_loc}
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
                    env=env, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 

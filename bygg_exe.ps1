@@ -2,13 +2,16 @@
 # Krever: pip install pystray pywebview pyinstaller
 # Kjør fra repo-mappen:  .\bygg_exe.ps1   (legg til -Installer:$false for bare å bygge)
 param([bool]$Installer = $true)
-$ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 
 python -c "import sys, pathlib; sys.path.insert(0, r'$root'); import ikon; ikon.write_ico(pathlib.Path(r'$root\bygg_ikon.ico'))"
+if ($LASTEXITCODE) { throw "Kunne ikke lage ikon" }
+# PyInstaller skriver statusmeldinger til stderr; bare utgangskoden sier om det gikk bra.
 python -m PyInstaller --noconfirm --clean --onefile --windowed --name BluOS-volum `
     --icon "$root\bygg_ikon.ico" --add-data "$root\ui.html;." `
-    --distpath "$root\dist" --workpath "$root\build" --specpath "$root\build" "$root\bluos_volum_app.pyw"
+    --distpath "$root\dist" --workpath "$root\build" --specpath "$root\build" "$root\bluos_volum_app.pyw" 2>$null
+if ($LASTEXITCODE) { throw "PyInstaller feilet (kjør kommandoen uten 2>`$null for detaljer)" }
+Write-Host "Bygget $root\dist\BluOS-volum.exe"
 
 if ($Installer) {
     $dst = "$env:LOCALAPPDATA\Programs\BluOS-volum"
