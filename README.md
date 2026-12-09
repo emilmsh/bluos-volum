@@ -18,13 +18,15 @@ Alle volumtall er i DALI-skalaen 0–50, altså det som vises på anlegget. API-
 ## Kjøring som Windows-app (anbefalt)
 
 ```
-pip install pystray
+pip install pystray pywebview
 pythonw bluos_volum_app.pyw
 ```
 
-Et høyttalerikon dukker opp i systemstatusfeltet ved klokka. Det er grønt når tjenesten styrer volumet, og gult når den bare lytter eller ikke har kontakt med anlegget. Hold musa over ikonet for å se inngang og volum, og klikk for å åpne innstillingene. I menyen kan du slå automatikken av og på, slå av og på «Start når jeg logger inn» (en snarvei i Windows' oppstartsmappe) og avslutte.
+Appen åpner et eget vindu med status, volum per inngang, tak og logg. Lukker du vinduet, fortsetter appen i systemstatusfeltet ved klokka. Ikonet der er grønt når tjenesten styrer volumet, og gult når den bare lytter eller ikke har kontakt med anlegget. Hold musa over ikonet for å se inngang og volum, og klikk for å åpne vinduet igjen. I menyen kan du slå automatikken av og på, slå av og på «Start når jeg logger inn» (en snarvei i Windows' oppstartsmappe, som starter appen uten vindu) og avslutte.
 
-Hvis appen allerede kjører, åpner en ny start bare innstillingene.
+Hvis appen allerede kjører, viser en ny start bare vinduet til den som kjører.
+
+Vinduet bruker WebView2, som følger med Windows 11.
 
 ## Kjøring uten app
 
@@ -41,7 +43,8 @@ UI-et åpnes på http://127.0.0.1:8765 og viser status, aktiv inngang, volum, hu
 | Fil | Innhold |
 |---|---|
 | `bluos_volum.py` | Tjenesten og den lokale web-serveren for UI-et |
-| `bluos_volum_app.pyw` | Windows-appen i systemstatusfeltet |
+| `bluos_volum_app.pyw` | Windows-appen: vindu og ikon i systemstatusfeltet |
+| `ikon.py` | Tegner ikonene (kjør den for en forhåndsvisning) |
 | `ui.html` | UI-et |
 | `bluos_volum.log` | Logg (roteres ved 1 MB, ikke i git) |
 | `innstillinger.json` | IP, tak, ignorerte innganger og av/på (lages ved første kjøring, ikke i git) |

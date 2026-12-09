@@ -224,6 +224,9 @@ def watch_loop():
         remember(inp, vol, "")
 
 
+on_show_request = None  # settes av Windows-appen
+
+
 class UI(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -252,6 +255,10 @@ class UI(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if origin and origin not in (f"http://127.0.0.1:{UI_PORT}", f"http://localhost:{UI_PORT}"):
             return self.send(403, "{}")
+        if self.path == "/api/show":  # en ny start av appen ber den som kjører om å vise vinduet
+            if on_show_request:
+                on_show_request()
+            return self.send(200, '{"ok": true}')
         if self.path != "/api/settings":
             return self.send(404, "{}")
         try:

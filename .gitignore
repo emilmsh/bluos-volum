@@ -4,6 +4,8 @@ innstillinger.json
 *.tmp
 *.log
 *.log.1
+bluos_volum.ico
+ikon_forhandsvisning.png
 __pycache__/
 build/
 dist/

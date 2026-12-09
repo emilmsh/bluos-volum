@@ -1,43 +1,36 @@
-"""BluOS-volum som liten Windows-app i systemstatusfeltet (ved klokka).
+"""BluOS-volum som Windows-app: eget vindu + ikon i systemstatusfeltet.
 
 Start med dobbeltklikk, eller:  pythonw bluos_volum_app.pyw
-Krever:  pip install pystray   (Pillow følger med som avhengighet)
+  --skjult   start uten å vise vinduet (brukes ved autostart)
+Krever:  pip install pystray pywebview
 
-Ikonet er grønt når tjenesten styrer volumet, gult når den bare lytter eller
-mangler kontakt med anlegget. Klikk på ikonet for å åpne innstillingene.
+- Vinduet viser status, volum per inngang, tak og logg.
+- Lukker du vinduet, fortsetter appen i systemstatusfeltet (ved klokka).
+- Ikonet er grønt når appen styrer volumet, gult når den bare lytter eller
+  mangler kontakt med anlegget. Avslutt fra ikonets meny.
 """
 
+import ctypes
 import os
 import subprocess
 import sys
 import threading
 import time
-import webbrowser
+import urllib.request
 from pathlib import Path
 
 import pystray
-from PIL import Image, ImageDraw
+import webview
 
 import bluos_volum as svc
+from ikon import make_icon, write_ico
 
+APP_ID = "emilmsh.bluos-volum"
+HERE = Path(__file__).resolve().parent
+ICO = HERE / "bluos_volum.ico"
 STARTUP_DIR = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup"
 SHORTCUT = STARTUP_DIR / "BluOS-volum.lnk"
-COLORS = {"ok": (76, 175, 125), "warn": (224, 168, 58), "bad": (217, 83, 79)}
-
-
-def make_icon(color):
-    """Høyttalerikon med lydbølger, tegnet i ønsket farge."""
-    s = 64
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((2, 2, s - 2, s - 2), radius=14, fill=(26, 29, 32, 255))
-    d.polygon([(14, 26), (22, 26), (32, 16), (32, 48), (22, 38), (14, 38)], fill=color)
-    d.arc((26, 20, 44, 44), start=-50, end=50, fill=color, width=4)
-    d.arc((26, 12, 54, 52), start=-50, end=50, fill=color, width=4)
-    return img
-
-
-ICONS = {k: make_icon(c) for k, c in COLORS.items()}
+ICONS = {k: make_icon(k, 64) for k in ("ok", "warn", "bad")}
 
 
 def status():
@@ -63,23 +56,84 @@ def set_autostart(on):
     script = Path(__file__).resolve()
     ps = (
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);"
-        "$s.TargetPath=$env:TGT;$s.Arguments='\"'+$env:SCR+'\"';"
-        "$s.WorkingDirectory=$env:DIR;$s.Description='BluOS-volum';$s.Save()"
+        "$s.TargetPath=$env:TGT;$s.Arguments='\"'+$env:SCR+'\" --skjult';"
+        "$s.WorkingDirectory=$env:DIR;$s.IconLocation=$env:ICO;$s.Description='BluOS-volum';$s.Save()"
     )
-    env = {**os.environ, "LNK": str(SHORTCUT), "TGT": str(target), "SCR": str(script), "DIR": str(script.parent)}
+    env = {**os.environ, "LNK": str(SHORTCUT), "TGT": str(target), "SCR": str(script),
+           "DIR": str(script.parent), "ICO": str(ICO)}
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
                    env=env, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
+def ask_running_copy_to_show():
+    try:
+        urllib.request.urlopen(svc.UI_URL + "/api/show", data=b"", timeout=2)
+    except Exception:
+        pass
+
+
 def main():
+    hidden = "--skjult" in sys.argv
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)  # eget ikon på oppgavelinja
+    except Exception:
+        pass
+    if not ICO.exists():
+        write_ico(ICO)
+
     try:
         svc.start_service()
     except OSError:
-        webbrowser.open(svc.UI_URL)  # en kopi kjører allerede: bare vis den
+        ask_running_copy_to_show()  # en kopi kjører allerede: vis vinduet dens
         return
+    if autostart_on():
+        try:
+            set_autostart(True)  # hold snarveien oppdatert (sti, ikon, --skjult)
+        except Exception:
+            pass
 
-    def open_ui(icon=None, item=None):
-        webbrowser.open(svc.UI_URL)
+    state = {"quitting": False}
+    window = webview.create_window(
+        "BluOS-volum", svc.UI_URL, width=600, height=860, min_size=(420, 520),
+        hidden=hidden, background_color="#111315",
+    )
+
+    def show(*_):
+        window.show()
+        try:
+            window.restore()
+        except Exception:
+            pass
+
+    svc.on_show_request = show
+
+    def on_closing():
+        if state["quitting"]:
+            return True
+        window.hide()  # lukk = fortsett i systemstatusfeltet
+        return False
+
+    window.events.closing += on_closing
+
+    def set_window_icon():
+        # Via Win32 med PostMessage, fra egen tråd: å røre WinForms-vinduet direkte herfra låser det.
+        u32 = ctypes.windll.user32
+        u32.FindWindowW.restype = ctypes.c_void_p
+        u32.LoadImageW.restype = ctypes.c_void_p
+        u32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_void_p]
+        for _ in range(20):
+            hwnd = u32.FindWindowW(None, "BluOS-volum")
+            if hwnd:
+                break
+            time.sleep(0.25)
+        else:
+            return
+        for which, px in ((1, 32), (0, 16)):  # ICON_BIG, ICON_SMALL
+            hicon = u32.LoadImageW(None, str(ICO), 1, px, px, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
+            if hicon:
+                u32.PostMessageW(hwnd, 0x0080, which, hicon)  # WM_SETICON
+
+    window.events.shown += lambda: threading.Thread(target=set_window_icon, daemon=True).start()
 
     def toggle_active(icon, item):
         svc.set_active(not svc.cfg["aktiv"])
@@ -91,33 +145,38 @@ def main():
             svc.log(f"Kunne ikke endre autostart: {e}")
 
     def quit_app(icon, item):
-        svc.log("Avsluttet fra systemstatusfeltet")
+        svc.log("Avsluttet")
+        state["quitting"] = True
         icon.stop()
+        window.destroy()
 
     menu = pystray.Menu(
         pystray.MenuItem(lambda item: status()[1], None, enabled=False),
         pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Åpne innstillinger", open_ui, default=True),
+        pystray.MenuItem("Åpne BluOS-volum", show, default=True),
         pystray.MenuItem("Styr volumet automatisk", toggle_active, checked=lambda item: svc.cfg["aktiv"]),
         pystray.MenuItem("Start når jeg logger inn", toggle_autostart, checked=lambda item: autostart_on()),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Avslutt", quit_app),
     )
-    icon = pystray.Icon("bluos_volum", ICONS["warn"], "BluOS-volum", menu)
+    tray = pystray.Icon("bluos_volum", ICONS["warn"], "BluOS-volum", menu)
 
     def refresh():
         last = None
-        while True:
+        while not state["quitting"]:
             kind, text = status()
             if (kind, text) != last:
-                icon.icon = ICONS[kind]
-                icon.title = f"BluOS-volum – {text}"
-                icon.update_menu()
+                tray.icon = ICONS[kind]
+                tray.title = f"BluOS-volum – {text}"
+                tray.update_menu()
                 last = (kind, text)
             time.sleep(1)
 
+    tray.run_detached()
     threading.Thread(target=refresh, daemon=True).start()
-    icon.run()
+    webview.start()  # blokkerer til vinduet ødelegges (Avslutt)
+    state["quitting"] = True
+    tray.stop()
 
 
 if __name__ == "__main__":
