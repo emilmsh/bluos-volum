@@ -15,7 +15,18 @@ Bruker BluOS sitt lokale HTTP-API (port 11000). Ingen endring av firmware, og in
 
 Alle volumtall er i DALI-skalaen 0–50, altså det som vises på anlegget. API-et bruker 0–100 internt (`skala: 2`).
 
-## Kjøring
+## Kjøring som Windows-app (anbefalt)
+
+```
+pip install pystray
+pythonw bluos_volum_app.pyw
+```
+
+Et høyttalerikon dukker opp i systemstatusfeltet ved klokka. Det er grønt når tjenesten styrer volumet, og gult når den bare lytter eller ikke har kontakt med anlegget. Hold musa over ikonet for å se inngang og volum, og klikk for å åpne innstillingene. I menyen kan du slå automatikken av og på, slå av og på «Start når jeg logger inn» (en snarvei i Windows' oppstartsmappe) og avslutte.
+
+Hvis appen allerede kjører, åpner en ny start bare innstillingene.
+
+## Kjøring uten app
 
 Bare Pythons standardbibliotek (Python 3.10+):
 
@@ -30,7 +41,9 @@ UI-et åpnes på http://127.0.0.1:8765 og viser status, aktiv inngang, volum, hu
 | Fil | Innhold |
 |---|---|
 | `bluos_volum.py` | Tjenesten og den lokale web-serveren for UI-et |
+| `bluos_volum_app.pyw` | Windows-appen i systemstatusfeltet |
 | `ui.html` | UI-et |
+| `bluos_volum.log` | Logg (roteres ved 1 MB, ikke i git) |
 | `innstillinger.json` | IP, tak, ignorerte innganger og av/på (lages ved første kjøring, ikke i git) |
 | `volumer.json` | Huskede nivåer per inngang (ikke i git) |
 

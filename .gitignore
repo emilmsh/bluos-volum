@@ -2,6 +2,8 @@
 volumer.json
 innstillinger.json
 *.tmp
+*.log
+*.log.1
 __pycache__/
 build/
 dist/

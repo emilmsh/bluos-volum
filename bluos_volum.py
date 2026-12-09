@@ -51,11 +51,25 @@ STATE = {
 }
 
 
+LOG_FILE = HERE / "bluos_volum.log"
+
+
 def log(msg):
     line = f"{time.strftime('%H:%M:%S')}  {msg}"
     with lock:
         LOG.append(line)
-    print(line, flush=True)
+        try:
+            if LOG_FILE.exists() and LOG_FILE.stat().st_size > 1_000_000:
+                LOG_FILE.replace(LOG_FILE.with_suffix(".log.1"))
+            with LOG_FILE.open("a", encoding="utf-8") as f:
+                f.write(f"{time.strftime('%Y-%m-%d')} {line}\n")
+        except OSError:
+            pass
+    if sys.stdout:  # None når appen kjører uten konsollvindu (pythonw)
+        try:
+            print(line, flush=True)
+        except (OSError, ValueError):
+            pass
 
 
 def load_json(path, default):
@@ -259,16 +273,40 @@ class UI(BaseHTTPRequestHandler):
             self.send(400, json.dumps({"error": str(e)}))
 
 
-def main():
+UI_URL = f"http://127.0.0.1:{UI_PORT}"
+
+
+def set_active(on):
+    with lock:
+        cfg["aktiv"] = bool(on)
+        save_json(CONFIG_FILE, cfg)
+    log(f"Automatikk {'på' if on else 'av'}")
+
+
+def start_service():
+    """Start lytter og UI-server i bakgrunnstråder. Kaster OSError hvis en annen kopi allerede kjører."""
+    class Server(ThreadingHTTPServer):
+        allow_reuse_address = False  # på Windows ville SO_REUSEADDR latt to kopier dele porten
+    server = Server(("127.0.0.1", UI_PORT), UI)
     if not CONFIG_FILE.exists():
         save_json(CONFIG_FILE, cfg)
     threading.Thread(target=watch_loop, daemon=True).start()
-    server = ThreadingHTTPServer(("127.0.0.1", UI_PORT), UI)
-    url = f"http://127.0.0.1:{UI_PORT}"
-    log(f"UI: {url}")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    log(f"UI: {UI_URL}")
+    return server
+
+
+def main():
+    try:
+        start_service()
+    except OSError:
+        print(f"Kjører allerede. Åpner {UI_URL}")
+        webbrowser.open(UI_URL)
+        return
     if "--no-browser" not in sys.argv:
-        webbrowser.open(url)
-    server.serve_forever()
+        webbrowser.open(UI_URL)
+    while True:
+        time.sleep(3600)
 
 
 if __name__ == "__main__":
