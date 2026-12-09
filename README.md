@@ -4,7 +4,7 @@ Husker volumnivå per inngang på en DALI Sound Hub (eller annen BluOS-spiller),
 
 ### ⬇️ [Last ned BluOS-volum.exe](https://github.com/emilmsh/bluos-volum/releases/latest/download/BluOS-volum.exe)
 
-Windows 10/11 · trenger ikke Python · finner spilleren selv · [alle versjoner](https://github.com/emilmsh/bluos-volum/releases)<br>
+Windows 10/11 · trenger ikke Python · installerer seg selv · finner spilleren selv · [alle versjoner](https://github.com/emilmsh/bluos-volum/releases)<br>
 Windows kan advare første gang fordi exe-en ikke er signert: «Mer info» → «Kjør likevel».
 
 > **English:** Per-input volume memory for DALI Sound Hub and other BluOS players. Remembers the last volume used on each input (HDMI, BluOS/Spotify, optical …) and restores it when you switch, using the local BluOS API. No firmware changes, no cloud. **[Download BluOS-volum.exe](https://github.com/emilmsh/bluos-volum/releases/latest/download/BluOS-volum.exe)** (Windows 10/11). The UI is in Norwegian. **Want it for another player or platform? [Open a request](../../issues/new/choose).**
@@ -24,7 +24,9 @@ Alle volumtall er i DALI-skalaen 0–50, altså det som vises på anlegget. API-
 
 ## Windows-appen
 
-Last ned **BluOS-volum.exe** fra [Releases](../../releases) og start den. Appen åpner et eget vindu med status, volum per inngang, tak og logg, og legger seg i Start-menyen som «BluOS-volum».
+Last ned **BluOS-volum.exe** fra [Releases](../../releases) og start den. Første gang installerer den seg selv i `%LOCALAPPDATA%\Programs\BluOS-volum` (ingen administratorrettigheter trengs), legger seg i Start-menyen som «BluOS-volum» og åpner et eget vindu med status, volum per inngang, tak og logg. Du kan slette den nedlastede filen etterpå.
+
+**Oppdatere:** last ned nyeste exe og start den. Den avslutter versjonen som kjører og tar plassen dens. Innstillinger og huskede nivåer beholdes.
 
 - Lukker du vinduet, fortsetter appen i systemstatusfeltet ved klokka.
 - Ikonet der er grønt når tjenesten styrer volumet, og gult når den bare lytter eller ikke har kontakt med anlegget.

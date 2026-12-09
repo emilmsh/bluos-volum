@@ -252,6 +252,7 @@ def watch_loop():
 
 
 on_show_request = None  # settes av Windows-appen
+on_quit_request = None  # settes av Windows-appen
 
 
 class UI(BaseHTTPRequestHandler):
@@ -286,6 +287,11 @@ class UI(BaseHTTPRequestHandler):
             if on_show_request:
                 on_show_request()
             return self.send(200, '{"ok": true}')
+        if self.path == "/api/quit":  # en ny versjon ber den gamle om å avslutte før oppdatering
+            self.send(200, '{"ok": true}')
+            if on_quit_request:
+                threading.Thread(target=on_quit_request, daemon=True).start()
+            return
         if self.path != "/api/settings":
             return self.send(404, "{}")
         try:

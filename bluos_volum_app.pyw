@@ -12,6 +12,8 @@ Krever:  pip install pystray pywebview
 
 import ctypes
 import os
+import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -84,8 +86,63 @@ def ask_running_copy_to_show():
         pass
 
 
+INSTALL_EXE = Path(os.environ["LOCALAPPDATA"]) / "Programs" / "BluOS-volum" / "BluOS-volum.exe"
+
+
+def port_in_use():
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", svc.UI_PORT)) == 0
+
+
+def stop_running_copy():
+    """Be en app som allerede kjører om å avslutte (eldre versjoner uten /api/quit stoppes direkte)."""
+    if not port_in_use():
+        return
+    try:
+        urllib.request.urlopen(svc.UI_URL + "/api/quit", data=b"", timeout=2)
+    except Exception:
+        pass
+    for _ in range(20):
+        if not port_in_use():
+            return
+        time.sleep(0.25)
+    subprocess.run(["taskkill", "/F", "/IM", "BluOS-volum.exe", "/FI", f"PID ne {os.getpid()}"],
+                   capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    time.sleep(1)
+
+
+def install_self():
+    """Kjører exe-en fra et annet sted (f.eks. Nedlastinger)? Kopier den til Programs og start den derfra.
+
+    Da peker Start-menyen og autostart alltid på samme sted, og en ny nedlasting oppdaterer appen.
+    Returnerer True hvis denne prosessen skal avslutte.
+    """
+    me = Path(sys.executable).resolve()
+    if not FROZEN or "--ikke-installer" in sys.argv or me == INSTALL_EXE.resolve():
+        return False
+    try:
+        stop_running_copy()
+        INSTALL_EXE.parent.mkdir(parents=True, exist_ok=True)
+        for attempt in range(10):
+            try:
+                shutil.copyfile(me, INSTALL_EXE)
+                break
+            except PermissionError:  # den gamle exe-en er ikke helt avsluttet ennå
+                time.sleep(0.5)
+        else:
+            raise PermissionError(f"{INSTALL_EXE} er i bruk")
+        args = [a for a in sys.argv[1:] if a != "--ikke-installer"]
+        subprocess.Popen([str(INSTALL_EXE), *args], cwd=str(INSTALL_EXE.parent), close_fds=True)
+        return True
+    except Exception as e:
+        svc.log(f"Kunne ikke installere til {INSTALL_EXE}: {e}. Kjører herfra i stedet.")
+        return False
+
+
 def main():
     hidden = "--skjult" in sys.argv
+    if install_self():
+        return
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)  # eget ikon på oppgavelinja
     except Exception:
@@ -175,6 +232,7 @@ def main():
         pystray.MenuItem("Avslutt", quit_app),
     )
     tray = pystray.Icon("bluos_volum", ICONS["warn"], "BluOS-volum", menu)
+    svc.on_quit_request = lambda: quit_app(tray, None)  # en ny versjon ber oss avslutte
 
     def refresh():
         last = None
