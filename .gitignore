@@ -5,6 +5,7 @@ innstillinger.json
 *.log
 *.log.1
 bluos_volum.ico
+bygg_ikon.ico
 ikon_forhandsvisning.png
 __pycache__/
 build/

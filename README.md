@@ -11,22 +11,37 @@ Bruker BluOS sitt lokale HTTP-API (port 11000). Ingen endring av firmware, og in
 - Når du bytter inngang, settes det huskede nivået (målt til rundt 30–60 ms).
 - DALI Sound Hub setter selv tilbake forrige volum ca. 8 sekunder etter et bytte. Det oppdages og rettes.
 - Valgfritt tak per inngang: ved bytte TIL inngangen settes volumet aldri høyere enn taket (standard: BluOS 25).
-- Finner spilleren igjen på samme /24-nett hvis den får ny IP-adresse.
+- Finner spilleren automatisk på de lokale nettene maskinen er koblet til, og finner den igjen hvis den får ny IP-adresse.
 
 Alle volumtall er i DALI-skalaen 0–50, altså det som vises på anlegget. API-et bruker 0–100 internt (`skala: 2`).
 
-## Kjøring som Windows-app (anbefalt)
+## Windows-appen
+
+Start **BluOS-volum.exe**. Appen åpner et eget vindu med status, volum per inngang, tak og logg, og legger seg i Start-menyen som «BluOS-volum».
+
+- Lukker du vinduet, fortsetter appen i systemstatusfeltet ved klokka.
+- Ikonet der er grønt når tjenesten styrer volumet, og gult når den bare lytter eller ikke har kontakt med anlegget.
+- Hold musa over ikonet for å se inngang og volum, og klikk for å åpne vinduet igjen.
+- Menyen på ikonet har valg for automatikk av/på, «Start når jeg logger inn» og Avslutt.
+- Starter du appen mens den allerede kjører, vises bare vinduet til den som kjører.
+
+Vinduet bruker WebView2, som følger med Windows 10 og 11. Exe-en er ikke kodesignert, så Windows SmartScreen kan advare første gang («Mer info» → «Kjør likevel»).
+
+### Bygge exe-en selv
+
+```
+pip install pystray pywebview pyinstaller
+.\bygg_exe.ps1
+```
+
+Skriptet bygger `dist\BluOS-volum.exe` og installerer den i `%LOCALAPPDATA%\Programs\BluOS-volum`.
+
+### Kjøre uten å bygge
 
 ```
 pip install pystray pywebview
 pythonw bluos_volum_app.pyw
 ```
-
-Appen åpner et eget vindu med status, volum per inngang, tak og logg. Lukker du vinduet, fortsetter appen i systemstatusfeltet ved klokka. Ikonet der er grønt når tjenesten styrer volumet, og gult når den bare lytter eller ikke har kontakt med anlegget. Hold musa over ikonet for å se inngang og volum, og klikk for å åpne vinduet igjen. I menyen kan du slå automatikken av og på, slå av og på «Start når jeg logger inn» (en snarvei i Windows' oppstartsmappe, som starter appen uten vindu) og avslutte.
-
-Hvis appen allerede kjører, viser en ny start bare vinduet til den som kjører.
-
-Vinduet bruker WebView2, som følger med Windows 11.
 
 ## Kjøring uten app
 
@@ -36,7 +51,7 @@ Bare Pythons standardbibliotek (Python 3.10+):
 python bluos_volum.py
 ```
 
-UI-et åpnes på http://127.0.0.1:8765 og viser status, aktiv inngang, volum, husket nivå og tak per inngang, og en logg. Det kan bare nås fra maskinen tjenesten kjører på.
+UI-et åpnes på http://127.0.0.1:8765. Det kan bare nås fra maskinen tjenesten kjører på.
 
 ## Filer
 
@@ -44,11 +59,17 @@ UI-et åpnes på http://127.0.0.1:8765 og viser status, aktiv inngang, volum, hu
 |---|---|
 | `bluos_volum.py` | Tjenesten og den lokale web-serveren for UI-et |
 | `bluos_volum_app.pyw` | Windows-appen: vindu og ikon i systemstatusfeltet |
-| `ikon.py` | Tegner ikonene (kjør den for en forhåndsvisning) |
 | `ui.html` | UI-et |
-| `bluos_volum.log` | Logg (roteres ved 1 MB, ikke i git) |
-| `innstillinger.json` | IP, tak, ignorerte innganger og av/på (lages ved første kjøring, ikke i git) |
-| `volumer.json` | Huskede nivåer per inngang (ikke i git) |
+| `ikon.py` | Tegner ikonene (kjør den for en forhåndsvisning) |
+| `bygg_exe.ps1` | Bygger og installerer exe-en |
+
+Innstillinger, huskede nivåer og logg lagres i `%LOCALAPPDATA%\BluOS-volum`:
+
+| Fil | Innhold |
+|---|---|
+| `innstillinger.json` | IP, tak, ignorerte innganger og av/på |
+| `volumer.json` | Huskede nivåer per inngang |
+| `bluos_volum.log` | Logg (roteres ved 1 MB) |
 
 ## Merk
 

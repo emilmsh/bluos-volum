@@ -27,9 +27,11 @@ from ikon import make_icon, write_ico
 
 APP_ID = "emilmsh.bluos-volum"
 HERE = Path(__file__).resolve().parent
-ICO = HERE / "bluos_volum.ico"
+FROZEN = getattr(sys, "frozen", False)  # True når vi kjører som BluOS-volum.exe
+ICO = svc.DATA_DIR / "bluos_volum.ico"
 STARTUP_DIR = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup"
 SHORTCUT = STARTUP_DIR / "BluOS-volum.lnk"
+START_MENU = STARTUP_DIR.parent / "BluOS-volum.lnk"  # Start-menyen: trykk Windows-tasten og skriv «BluOS»
 ICONS = {k: make_icon(k, 64) for k in ("ok", "warn", "bad")}
 
 
@@ -51,16 +53,24 @@ def set_autostart(on):
     if not on:
         SHORTCUT.unlink(missing_ok=True)
         return
-    pythonw = Path(sys.executable).with_name("pythonw.exe")
-    target = pythonw if pythonw.exists() else Path(sys.executable)
-    script = Path(__file__).resolve()
+    make_shortcut(SHORTCUT, "--skjult")
+
+
+def make_shortcut(lnk, extra_args=""):
+    """Lag en Windows-snarvei (.lnk) som starter appen."""
+    if FROZEN:
+        target, args = Path(sys.executable), extra_args
+    else:
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        target = pythonw if pythonw.exists() else Path(sys.executable)
+        args = f'"{Path(__file__).resolve()}" {extra_args}'.strip()
     ps = (
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);"
-        "$s.TargetPath=$env:TGT;$s.Arguments='\"'+$env:SCR+'\" --skjult';"
+        "$s.TargetPath=$env:TGT;$s.Arguments=$env:ARGS;"
         "$s.WorkingDirectory=$env:DIR;$s.IconLocation=$env:ICO;$s.Description='BluOS-volum';$s.Save()"
     )
-    env = {**os.environ, "LNK": str(SHORTCUT), "TGT": str(target), "SCR": str(script),
-           "DIR": str(script.parent), "ICO": str(ICO)}
+    env = {**os.environ, "LNK": str(lnk), "TGT": str(target), "ARGS": args,
+           "DIR": str(target.parent), "ICO": str(ICO)}
     subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
                    env=env, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
@@ -78,19 +88,22 @@ def main():
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)  # eget ikon på oppgavelinja
     except Exception:
         pass
-    if not ICO.exists():
-        write_ico(ICO)
+    try:
+        write_ico(ICO)  # skrives hver gang, så snarveiene alltid har gjeldende ikon
+    except OSError:
+        pass
 
     try:
         svc.start_service()
     except OSError:
         ask_running_copy_to_show()  # en kopi kjører allerede: vis vinduet dens
         return
-    if autostart_on():
-        try:
-            set_autostart(True)  # hold snarveien oppdatert (sti, ikon, --skjult)
-        except Exception:
-            pass
+    try:  # hold snarveiene oppdatert (sti, ikon), og legg appen i Start-menyen
+        if autostart_on():
+            set_autostart(True)
+        make_shortcut(START_MENU)
+    except Exception as e:
+        svc.log(f"Kunne ikke lage snarvei: {e}")
 
     state = {"quitting": False}
     window = webview.create_window(

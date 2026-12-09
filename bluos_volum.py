@@ -15,6 +15,8 @@ Kun standardbiblioteket. Kjør:  python bluos_volum.py   Stopp med Ctrl+C.
 """
 
 import json
+import os
+import shutil
 import socket
 import sys
 import threading
@@ -28,14 +30,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CONFIG_FILE = HERE / "innstillinger.json"
-STATE_FILE = HERE / "volumer.json"
-UI_FILE = HERE / "ui.html"
+RES_DIR = Path(getattr(sys, "_MEIPASS", HERE))  # der ui.html ligger (inni .exe-en når den er bygget)
+DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "BluOS-volum"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+for _name in ("innstillinger.json", "volumer.json"):  # flytt gamle filer fra programmappen
+    if (HERE / _name).exists() and not (DATA_DIR / _name).exists():
+        shutil.copy2(HERE / _name, DATA_DIR / _name)
+CONFIG_FILE = DATA_DIR / "innstillinger.json"
+STATE_FILE = DATA_DIR / "volumer.json"
+UI_FILE = RES_DIR / "ui.html"
 UI_PORT = 8765
 GUARD_SECONDS = 30  # hvor lenge etter et bytte vi passer på at Sound Hub-en ikke tar tilbake gammelt volum
 
 DEFAULT_CONFIG = {
-    "ip": "10.0.0.17",          # sist kjente adresse; finnes på nytt automatisk hvis den endres
+    "ip": "",                   # tom = finn spilleren automatisk; huskes og finnes på nytt hvis den endres
     "port": 11000,
     "skala": 2,                 # API-volum = DALI-volum * skala
     "tak": {"BluOS": 25},       # maks volum (DALI-skala) som settes ved bytte TIL denne inngangen
@@ -51,7 +59,7 @@ STATE = {
 }
 
 
-LOG_FILE = HERE / "bluos_volum.log"
+LOG_FILE = DATA_DIR / "bluos_volum.log"
 
 
 def log(msg):
@@ -127,11 +135,22 @@ def probe(ip, port):
         return None
 
 
+def local_prefixes():
+    """/24-nettene denne maskinen er koblet til (f.eks. '192.168.1')."""
+    try:
+        addrs = {a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)}
+    except OSError:
+        addrs = set()
+    return [".".join(a.split(".")[:3]) for a in sorted(addrs)
+            if not a.startswith(("127.", "169.254."))]
+
+
 def rediscover(last_ip, port, want_name=None):
-    """Skann samme /24-nett som sist kjente IP etter en BluOS-spiller."""
-    prefix = ".".join(last_ip.split(".")[:3])
-    log(f"Leter etter spilleren på {prefix}.1-254 ...")
-    ips = [f"{prefix}.{i}" for i in range(1, 255)]
+    """Skann nettet til sist kjente IP og maskinens egne /24-nett etter en BluOS-spiller."""
+    prefixes = ([".".join(last_ip.split(".")[:3])] if last_ip else []) + local_prefixes()
+    prefixes = list(dict.fromkeys(prefixes))
+    log(f"Leter etter BluOS-spiller på {', '.join(p + '.x' for p in prefixes) or 'ingen nett'} ...")
+    ips = [f"{p}.{i}" for p in prefixes for i in range(1, 255)]
     with ThreadPoolExecutor(max_workers=64) as ex:
         found = [(ip, st) for ip, st in zip(ips, ex.map(lambda ip: probe(ip, port), ips)) if st]
     if want_name:
@@ -157,6 +176,14 @@ def watch_loop():
     log(f"Starter. Lagrede volumer: {volumes or 'ingen ennå'}. Tak: {cfg['tak'] or 'ingen'}")
 
     while True:
+        if not player.ip:
+            found = rediscover("", player.port)
+            if not found:
+                log("Fant ingen BluOS-spiller. Prøver igjen om 30 s.")
+                time.sleep(30)
+                continue
+            player.ip = cfg["ip"] = found
+            save_json(CONFIG_FILE, cfg)
         try:
             st = player.sync_status(etag)
         except Exception as e:
