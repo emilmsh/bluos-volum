@@ -15,8 +15,9 @@ Bruker BluOS sitt lokale HTTP-API (port 11000). Ingen endring av firmware, og in
 
 - Lytter på spilleren via long-polling av `/SyncStatus`, så inngangsbytter og volumendringer oppdages med en gang.
 - Når du endrer volum, huskes nivået for inngangen som er aktiv.
-- Når du bytter inngang, settes det huskede nivået (målt til rundt 30–60 ms).
-- DALI Sound Hub setter selv tilbake forrige volum ca. 8 sekunder etter et bytte. Det oppdages og rettes.
+- Når du bytter inngang, settes det huskede nivået (målt til rundt 10–12 ms etter at spilleren melder byttet).
+- Du kan også bytte inngang fra appen ved å klikke på inngangen. Da settes volumet **før** byttet, så det ikke blir noe kort høyt «blipp». (DALI Sound Hub: /ExternalSource?id=+ / id=-, ett steg om gangen, som BluOS Controller gjør.)
+- DALI Sound Hub setter selv tilbake forrige volum ca. 8 sekunder etter et bytte. Det oppdages og rettes (også om volumet sendes på nytt underveis).
 - Valgfritt tak per inngang: ved bytte TIL inngangen settes volumet aldri høyere enn taket (standard: BluOS 25).
 - Finner spilleren automatisk på de lokale nettene maskinen er koblet til, og finner den igjen hvis den får ny IP-adresse.
 

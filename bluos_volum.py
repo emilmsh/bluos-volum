@@ -44,6 +44,8 @@ UI_PORT = 8765
 GUARD_SECONDS = 30  # hvor lenge etter et bytte vi passer på at Sound Hub-en ikke tar tilbake gammelt volum
 RESEND_AT = (2, 4, 6)  # sekunder etter bytte: send riktig volum på nytt (Sound Hub-en tar ellers tilbake ~8 s)
 REVERT_CHECK_AT = 12   # når vi logger om tilbakehoppet kom
+STEER_SECONDS = 40     # maks tid et inngangsbytte fra appen får bruke
+STEP_WAIT = 4          # sekunder å vente på at huben melder neste inngang før vi sender steget på nytt
 
 DEFAULT_CONFIG = {
     "ip": "",                   # tom = finn spilleren automatisk; huskes og finnes på nytt hvis den endres
@@ -218,29 +220,75 @@ class Brain:
         self.guard = None
         self.pending = None       # {"input", "t", "via"}: bytte vi har reagert på, venter bekreftelse fra andre kanal
         self.last_vol = None      # sist kjente volum (DALI-skala)
-        self.own_change = None    # {"vol", "until"}: volum vi satte selv før et bytte fra appen; ikke husk det
+        self.steer = None         # {"target", "vol", "prev_vol", "until"}: bytte appen selv styrer
 
-    def play_bluos(self):
-        """Bytt til BluOS fra appen: sett BluOS-volumet FØRST og start avspilling etterpå, så det aldri
-        spilles høyt. (DALI-inngangene som HDMI kan ikke velges via BluOS-API-et.)"""
-        scale = cfg["skala"]
+    def switch_to(self, name):
+        """Bytt inngang fra appen: sett volumet for den nye inngangen FØRST, og gå deretter steg for steg
+        dit med /ExternalSource?id=+ / id=- (det DALI Sound Hub forstår; samme som BluOS Controller)."""
         with self.lock:
-            b = self.bluos_input
-            if not b:
-                raise RuntimeError("kjenner ikke BluOS-inngangen ennå")
-            if self.current == b:
-                return f"{b} er allerede aktiv"
-            target = volumes.get(b, self.last_vol)
-            cap = cfg["tak"].get(b)
+            if name not in self.inputs:
+                raise RuntimeError(f"ukjent inngang: {name}")
+            if self.steer:
+                raise RuntimeError(f"holder allerede på å bytte til {self.steer['target']}")
+            if self.current == name:
+                return f"{name} er allerede aktiv"
+            target = volumes.get(name, self.last_vol)
+            cap = cfg["tak"].get(name)
             if target is not None and cap is not None and target > cap:
                 target = cap
+            prev_vol = self.last_vol
             if cfg["aktiv"] and target is not None and target != self.last_vol:
-                self.player.set_volume(target * scale)
-                self.own_change = {"vol": target, "until": time.time() + 10}
+                self.player.set_volume(target * cfg["skala"])
                 self.last_vol = target
-            self.player.command("/Play")
-            log(f"Bytter til {b} fra appen (volum {target} satt først)")
-            return "ok"
+            self.steer = {"target": name, "vol": target, "prev_vol": prev_vol,
+                          "until": time.time() + STEER_SECONDS}
+            log(f"Bytter til {name} fra appen (volum {target} satt først)")
+        threading.Thread(target=self._steer_loop, args=(self.steer,), daemon=True).start()
+        return "ok"
+
+    def _steer_loop(self, s):
+        steps = 0
+        while time.time() < s["until"]:
+            with self.lock:
+                if self.steer is not s:
+                    return
+                cur = self.current
+                if cur == s["target"]:
+                    return
+                if cur not in self.inputs:
+                    break
+                d = "%2B" if self.inputs.index(s["target"]) > self.inputs.index(cur) else "-"
+            try:
+                self.player.command(f"/ExternalSource?id={d}")
+                steps += 1
+            except Exception as e:
+                log(f"  Bytte-kommando feilet: {e}")
+            t_end = time.time() + STEP_WAIT
+            while time.time() < t_end:  # vent til huben melder ny inngang (ellers send på nytt)
+                time.sleep(0.1)
+                with self.lock:
+                    if self.current != cur or self.steer is not s:
+                        break
+        with self.lock:
+            if self.steer is s:
+                self.steer = None
+                log(f"  Kom ikke fram til {s['target']} (står på {self.current} etter {steps} steg)")
+
+    def _steer_report(self, inp):
+        """Kalles med låsen holdt når en inngang meldes mens appen styrer et bytte. True = håndtert."""
+        s = self.steer
+        if not s:
+            return False
+        if time.time() > s["until"]:
+            self.steer = None
+            return False
+        if inp == s["target"]:
+            self.steer = None
+            return False  # framme: vanlig byttelogikk tar over (volumet er allerede riktig)
+        if inp != self.current:
+            log(f"  passerer {inp}")
+            self.current = inp
+        return True  # mellomsteg: ikke sett eller husk volum
 
     def reset(self):
         with self.lock:
@@ -264,7 +312,7 @@ class Brain:
                 if via != "SyncStatus" or inp is None:
                     return  # start alltid fra SyncStatus, som kjenner alle innganger
                 log(f"Tilkoblet {info['name']} på {self.player.ip}. Inngang: {inp}, volum {vol}")
-                self.current = inp
+                self.current, self.last_vol = inp, vol
                 with lock:
                     STATE.update(input=inp, volume=vol)
                 remember(inp, vol, " (nåværende nivå ved oppstart)")
@@ -279,9 +327,12 @@ class Brain:
                 self.pending = None
                 return  # denne meldingen kan ha volumet fra før vi rettet det; ikke tolk den
 
+            s = self.steer
+            if self._steer_report(inp):
+                return
             self.last_vol = vol
             if inp != self.current:
-                self._switch(via, inp, vol, t)
+                self._switch(via, inp, vol, t, steered=s)
                 return
 
             # Sound Hub-en tok tilbake volumet fra forrige inngang rett etter byttet: sett riktig igjen.
@@ -297,9 +348,6 @@ class Brain:
                 return
             if g and vol == g["target"]:
                 return  # vårt eget volum som kommer tilbake på den andre kanalen
-            oc = self.own_change
-            if oc and time.time() < oc["until"] and vol == oc["vol"]:
-                return  # volumet vi senket før et bytte fra appen; tilhører ikke denne inngangen
             remember(inp, vol, "")
 
     def _follow_up(self, g):
@@ -326,8 +374,19 @@ class Brain:
                 log(f"  Tilbakehopp etter byttet til {g['input']} {result} "
                     f"(volumet sendt på nytt {sent} ganger)")
 
-    def _switch(self, via, inp, vol, t_seen):
+    def _switch(self, via, inp, vol, t_seen, steered=None):
         scale = cfg["skala"]
+        if steered and steered["target"] == inp:
+            prev = self.current
+            self.current, self.pending = inp, {"input": inp, "t": t_seen, "via": via}
+            self.guard = None
+            pv = steered["prev_vol"]
+            if pv is not None and pv != vol and cfg["aktiv"]:
+                # Sound Hub-en kan ta tilbake forrige volum ~8 s etter byttet; pass på som ellers.
+                self.guard = {"until": time.time() + GUARD_SECONDS, "old": pv, "target": vol, "left": 3,
+                              "reverts": 0, "input": inp}
+            log(f"Bytte: {prev} -> {inp} (fra appen). Volum {vol} var satt før byttet")
+            return
         prev, self.current, self.guard = self.current, inp, None
         self.pending = {"input": inp, "t": t_seen, "via": via}
         if inp in cfg["ignorer"] or not cfg["aktiv"]:
@@ -480,13 +539,15 @@ class UI(BaseHTTPRequestHandler):
             if on_show_request:
                 on_show_request()
             return self.send(200, '{"ok": true}')
-        if self.path == "/api/play-bluos":
+        if self.path == "/api/switch":
             try:
                 if BRAIN is None:
                     raise RuntimeError("ikke koblet til ennå")
-                return self.send(200, json.dumps({"ok": True, "melding": BRAIN.play_bluos()}, ensure_ascii=False))
+                n = int(self.headers.get("Content-Length", 0))
+                name = json.loads(self.rfile.read(n) or b"{}").get("input")
+                return self.send(200, json.dumps({"ok": True, "melding": BRAIN.switch_to(name)}, ensure_ascii=False))
             except Exception as e:
-                log(f"Kunne ikke bytte til BluOS: {e}")
+                log(f"Kunne ikke bytte inngang: {e}")
                 return self.send(500, json.dumps({"error": str(e)}, ensure_ascii=False))
         if self.path == "/api/quit":  # en ny versjon ber den gamle om å avslutte før oppdatering
             self.send(200, '{"ok": true}')

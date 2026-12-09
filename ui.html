@@ -29,7 +29,9 @@
   th, td { text-align:left; padding:2px 4px; border-bottom:1px solid var(--line); }
   th { color:var(--muted); font-weight:500; font-size:12px; padding-bottom:4px; }
   tr:last-child td { border-bottom:0; }
-  tr.active td:first-child { color:var(--accent); font-weight:600; }
+  button.inp { background:none; color:inherit; padding:0; font-weight:400; text-align:left; }
+  button.inp:hover { color:var(--accent); text-decoration:underline; }
+  tr.active td:first-child, tr.active button.inp { color:var(--accent); font-weight:600; }
   tr.active td:first-child::after { content:"  ●"; font-size:11px; }
   input[type=number] { width:60px; background:var(--bg); color:var(--text); border:1px solid var(--line);
          border-radius:5px; padding:1px 6px; font:inherit; font-variant-numeric:tabular-nums; }
@@ -61,7 +63,8 @@
   <section class="now">
     <span class="label">Inngang</span><span class="big" id="input">–</span>
     <span class="label">Volum</span><span class="big" id="volume">–</span>
-    <button id="playBluos" style="margin-left:auto" hidden title="Setter BluOS-volumet først, starter avspilling etterpå">Bytt til BluOS</button>
+    <span class="hint" id="switchHint" style="margin-left:auto"></span>
+
   </section>
 
   <section>
@@ -73,7 +76,7 @@
       <label class="switch"><input type="checkbox" id="aktiv"> Styr volumet automatisk</label>
       <div><span class="hint" id="saveHint"></span> <button id="save" disabled>Lagre</button></div>
     </div>
-    <p class="hint">Skala 0–50 som på anlegget. Tomt tak = ingen grense.</p>
+    <p class="hint">Klikk en inngang for å bytte (volumet settes før byttet). Skala 0–50 som på anlegget. Tomt tak = ingen grense.</p>
   </section>
 
   <section>
@@ -85,7 +88,7 @@
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let dirty = false, lastInputs = "";
+let dirty = false, lastInputs = "", switching = null, switchStart = 0;
 
 function setStatus(cls, text) {
   $("status").className = "pill " + cls;
@@ -113,10 +116,10 @@ function renderRows(s) {
     tr.dataset.name = n;
     if (n === s.input) tr.classList.add("active");
     const v = s.volumes[n] ?? "", t = s.tak[n] ?? "";
-    tr.innerHTML = `<td></td>
+    tr.innerHTML = `<td><button class="inp" title="Bytt til denne inngangen"></button></td>
       <td><input type="number" min="0" max="50" data-kind="volumes" value="${v}"></td>
       <td><input type="number" min="0" max="50" data-kind="tak" value="${t}"></td>`;
-    tr.firstElementChild.textContent = n;
+    tr.querySelector("button.inp").textContent = n;
     $("rows").appendChild(tr);
   }
 }
@@ -137,9 +140,10 @@ async function refresh() {
   $("player").textContent = s.player ? `${s.player} · ${s.ip}` : "Leter etter anlegget …";
   $("input").textContent = s.input ?? "–";
   $("volume").textContent = s.volume ?? "–";
-  const pb = $("playBluos");
-  pb.hidden = !(s.connected && s.bluos_input && s.input && s.input !== s.bluos_input);
-  pb.textContent = `Bytt til ${s.bluos_input || "BluOS"}`;
+  if (switching && (s.input === switching || Date.now() - switchStart > 45000)) {
+    $("switchHint").textContent = s.input === switching ? "" : "Byttet ble ikke fullført";
+    switching = null;
+  }
   if (!dirty) $("aktiv").checked = s.aktiv;
   renderRows(s);
   const pre = $("log"), atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
@@ -168,15 +172,18 @@ $("save").addEventListener("click", async () => {
 });
 
 refresh();
-$("playBluos").addEventListener("click", async () => {
-  const pb = $("playBluos");
-  pb.disabled = true;
+$("rows").addEventListener("click", async ev => {
+  const b = ev.target.closest("button.inp");
+  if (!b || switching) return;
+  const name = b.closest("tr").dataset.name;
+  if (name === $("input").textContent) return;
+  switching = name; switchStart = Date.now();
+  $("switchHint").textContent = `Bytter til ${name} …`;
   try {
-    const r = await fetch("/api/play-bluos", { method: "POST" });
-    if (!r.ok) alert("Kunne ikke bytte: " + ((await r.json()).error || r.status));
-  } catch (e) { alert("Kunne ikke bytte: " + e); }
-  setTimeout(() => { pb.disabled = false; }, 2000);
-  refresh();
+    const r = await fetch("/api/switch", { method: "POST", headers: { "Content-Type": "application/json" },
+                                           body: JSON.stringify({ input: name }) });
+    if (!r.ok) { $("switchHint").textContent = "Kunne ikke bytte: " + ((await r.json()).error || r.status); switching = null; }
+  } catch (e) { $("switchHint").textContent = "Kunne ikke bytte: " + e; switching = null; }
 });
 
 setInterval(refresh, 1000);
