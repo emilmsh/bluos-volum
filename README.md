@@ -1,5 +1,9 @@
 # BluOS-volum
 
+> **English:** Per-input volume memory for DALI Sound Hub and other BluOS players. Remembers the last volume used on each input (HDMI, BluOS/Spotify, optical …) and restores it when you switch, using the local BluOS API. No firmware changes, no cloud. Download `BluOS-volum.exe` from [Releases](../../releases) (Windows 10/11). The UI is in Norwegian.
+
+Ikke tilknyttet DALI eller Lenbrook/Bluesound.
+
 Husker volumnivå per inngang på en DALI Sound Hub (eller annen BluOS-spiller), og setter det tilbake når du bytter inngang. Eksempel: HDMI på 20 og BluOS/Spotify på 12, uten at du må skru hver gang.
 
 Bruker BluOS sitt lokale HTTP-API (port 11000). Ingen endring av firmware, og ingen sky.
@@ -17,7 +21,7 @@ Alle volumtall er i DALI-skalaen 0–50, altså det som vises på anlegget. API-
 
 ## Windows-appen
 
-Start **BluOS-volum.exe**. Appen åpner et eget vindu med status, volum per inngang, tak og logg, og legger seg i Start-menyen som «BluOS-volum».
+Last ned **BluOS-volum.exe** fra [Releases](../../releases) og start den. Appen åpner et eget vindu med status, volum per inngang, tak og logg, og legger seg i Start-menyen som «BluOS-volum».
 
 - Lukker du vinduet, fortsetter appen i systemstatusfeltet ved klokka.
 - Ikonet der er grønt når tjenesten styrer volumet, og gult når den bare lytter eller ikke har kontakt med anlegget.
@@ -74,3 +78,9 @@ Innstillinger, huskede nivåer og logg lagres i `%LOCALAPPDATA%\BluOS-volum`:
 ## Merk
 
 BluOS-API-et har ingen passord. Ikke åpne port 11000 mot internett.
+
+Testet på DALI Sound Hub med BluOS 4.18. Andre BluOS-spillere bør virke, men volumskalaen (`skala` i `innstillinger.json`) og oppførselen ved inngangsbytte kan være annerledes.
+
+## Lisens
+
+MIT. Se [LICENSE](LICENSE).
