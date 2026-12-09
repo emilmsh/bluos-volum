@@ -1,0 +1,8 @@
+# Lokal tilstand og innstillinger (lages automatisk ved første kjøring)
+volumer.json
+innstillinger.json
+*.tmp
+__pycache__/
+build/
+dist/
+*.spec

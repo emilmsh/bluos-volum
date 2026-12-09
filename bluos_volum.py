@@ -1,0 +1,278 @@
+"""BluOS-volum: husker volum per inngang på DALI Sound Hub (eller annen BluOS-spiller).
+
+Lytter på spilleren via BluOS sitt lokale API (long-polling av /SyncStatus).
+- Når du endrer volum, lagres det for inngangen som er aktiv.
+- Når du bytter inngang, settes volumet tilbake til det som sist ble brukt der.
+- Et valgfritt tak per inngang (f.eks. BluOS) hindrer at et bytte gir for høyt volum.
+- Sound Hub-en kan selv ta tilbake forrige volum noen sekunder etter et bytte;
+  det oppdages og rettes.
+
+Alle volumtall er i DALI-skalaen (0-50), det samme som vises på anlegget.
+API-et bruker 0-100 internt.
+
+UI: http://127.0.0.1:8765 (bare tilgjengelig fra denne maskinen).
+Kun standardbiblioteket. Kjør:  python bluos_volum.py   Stopp med Ctrl+C.
+"""
+
+import json
+import socket
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+import xml.etree.ElementTree as ET
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CONFIG_FILE = HERE / "innstillinger.json"
+STATE_FILE = HERE / "volumer.json"
+UI_FILE = HERE / "ui.html"
+UI_PORT = 8765
+GUARD_SECONDS = 30  # hvor lenge etter et bytte vi passer på at Sound Hub-en ikke tar tilbake gammelt volum
+
+DEFAULT_CONFIG = {
+    "ip": "10.0.0.17",          # sist kjente adresse; finnes på nytt automatisk hvis den endres
+    "port": 11000,
+    "skala": 2,                 # API-volum = DALI-volum * skala
+    "tak": {"BluOS": 25},       # maks volum (DALI-skala) som settes ved bytte TIL denne inngangen
+    "ignorer": [],              # innganger som ikke skal få volumet sitt styrt
+    "aktiv": True,              # av = bare lytt, ikke endre volum
+}
+
+lock = threading.RLock()
+LOG = deque(maxlen=200)
+STATE = {
+    "connected": False, "player": None, "ip": None, "input": None,
+    "volume": None, "inputs": [], "started": time.time(), "last_event": None,
+}
+
+
+def log(msg):
+    line = f"{time.strftime('%H:%M:%S')}  {msg}"
+    with lock:
+        LOG.append(line)
+    print(line, flush=True)
+
+
+def load_json(path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))  # tåler BOM fra Notisblokk/PowerShell
+    except FileNotFoundError:
+        return default
+    except (OSError, json.JSONDecodeError) as e:
+        log(f"Kunne ikke lese {path.name} ({e}); bruker standard.")
+        return default
+
+
+def save_json(path, data):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+cfg = {**DEFAULT_CONFIG, **load_json(CONFIG_FILE, {})}
+volumes = load_json(STATE_FILE, {})
+
+
+class Player:
+    def __init__(self, ip, port):
+        self.ip, self.port = ip, port
+
+    def get(self, path, timeout=5):
+        url = f"http://{self.ip}:{self.port}{path}"
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return ET.fromstring(r.read())
+
+    def sync_status(self, etag=None, wait=30):
+        path = f"/SyncStatus?timeout={wait}" + (f"&etag={etag}" if etag else "")
+        root = self.get(path, timeout=wait + 10)
+        src = root.find("externalSource")
+        return {
+            "etag": root.get("etag"),
+            "input": src.get("name") if src is not None else None,
+            "inputs": [i.get("name") for i in src.findall("item")] if src is not None else [],
+            "volume": int(root.get("volume", "-1")),
+            "name": root.get("name"),
+        }
+
+    def set_volume(self, api_level):
+        root = self.get(f"/Volume?level={api_level}&tell_slaves=1")
+        return int(root.text)
+
+
+def probe(ip, port):
+    try:
+        with socket.create_connection((ip, port), timeout=0.5):
+            pass
+        return Player(ip, port).sync_status(wait=0)
+    except Exception:
+        return None
+
+
+def rediscover(last_ip, port, want_name=None):
+    """Skann samme /24-nett som sist kjente IP etter en BluOS-spiller."""
+    prefix = ".".join(last_ip.split(".")[:3])
+    log(f"Leter etter spilleren på {prefix}.1-254 ...")
+    ips = [f"{prefix}.{i}" for i in range(1, 255)]
+    with ThreadPoolExecutor(max_workers=64) as ex:
+        found = [(ip, st) for ip, st in zip(ips, ex.map(lambda ip: probe(ip, port), ips)) if st]
+    if want_name:
+        found = [f for f in found if f[1]["name"] == want_name] or found
+    if found:
+        log(f"Fant {found[0][1]['name']} på {found[0][0]}")
+        return found[0][0]
+    return None
+
+
+def remember(inp, vol, why):
+    if inp in cfg["ignorer"] or volumes.get(inp) == vol:
+        return
+    volumes[inp] = vol
+    save_json(STATE_FILE, volumes)
+    log(f"Husker {inp} = {vol}{why}")
+
+
+def watch_loop():
+    scale = cfg["skala"]
+    player = Player(cfg["ip"], cfg["port"])
+    etag, current, name, guard = None, None, None, None
+    log(f"Starter. Lagrede volumer: {volumes or 'ingen ennå'}. Tak: {cfg['tak'] or 'ingen'}")
+
+    while True:
+        try:
+            st = player.sync_status(etag)
+        except Exception as e:
+            with lock:
+                STATE["connected"] = False
+            log(f"Mistet kontakt med {player.ip} ({e.__class__.__name__}).")
+            time.sleep(3)
+            if not probe(player.ip, player.port):
+                new_ip = rediscover(player.ip, player.port, name)
+                if new_ip and new_ip != player.ip:
+                    player.ip = cfg["ip"] = new_ip
+                    save_json(CONFIG_FILE, cfg)
+                elif not new_ip:
+                    log("Fant ingen spiller. Prøver igjen om 30 s.")
+                    time.sleep(30)
+            etag, current = None, None
+            continue
+
+        if st["etag"] == etag:
+            continue  # tidsavbrudd uten endring
+        etag = st["etag"]
+        name = name or st["name"]
+        inp, api_vol = st["input"], st["volume"]
+        if inp is None or api_vol < 0:
+            continue
+        vol = round(api_vol / scale)
+        with lock:
+            STATE.update(connected=True, player=st["name"], ip=player.ip, input=inp,
+                         volume=vol, inputs=st["inputs"], last_event=time.time())
+
+        if current is None:
+            log(f"Tilkoblet {st['name']} på {player.ip}. Inngang: {inp}, volum {vol}")
+            current = inp
+            remember(inp, vol, " (nåværende nivå ved oppstart)")
+            continue
+
+        if inp != current:
+            log(f"Bytte: {current} -> {inp} (volum nå {vol})")
+            current, guard = inp, None
+            if inp in cfg["ignorer"] or not cfg["aktiv"]:
+                continue
+            target = volumes.get(inp, vol)
+            cap = cfg["tak"].get(inp)
+            if cap is not None and target > cap:
+                log(f"  {inp}: {target} er over taket, bruker {cap}")
+                target = cap
+            if target != vol:
+                t0 = time.perf_counter()
+                got = player.set_volume(target * scale)
+                log(f"  Satte volum {vol} -> {target} for {inp} "
+                    f"({(time.perf_counter() - t0) * 1000:.0f} ms, spiller bekrefter {round(got / scale)})")
+                guard = {"until": time.time() + GUARD_SECONDS, "old": vol, "target": target, "left": 3}
+            remember(inp, target, "")
+            continue
+
+        # Sound Hub-en tok tilbake volumet fra forrige inngang rett etter byttet: sett riktig igjen.
+        if (guard and cfg["aktiv"] and time.time() < guard["until"] and vol == guard["old"]
+                and guard["left"] > 0 and abs(vol - guard["target"]) > 1):
+            guard["left"] -= 1
+            got = player.set_volume(guard["target"] * scale)
+            log(f"  Sound Hub tok tilbake {vol}; satte {inp} til {guard['target']} igjen "
+                f"(bekrefter {round(got / scale)})")
+            continue
+
+        remember(inp, vol, "")
+
+
+class UI(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def send(self, code, body, ctype="application/json; charset=utf-8"):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.path in ("/", "/index.html"):
+            return self.send(200, UI_FILE.read_bytes(), "text/html; charset=utf-8")
+        if self.path == "/api/state":
+            with lock:
+                body = {**STATE, "volumes": volumes, "tak": cfg["tak"], "ignorer": cfg["ignorer"],
+                        "aktiv": cfg["aktiv"], "log": list(LOG)[-40:], "now": time.time()}
+            return self.send(200, json.dumps(body, ensure_ascii=False))
+        self.send(404, "{}")
+
+    def do_POST(self):
+        # Bare samme opphav (siden selv) får endre innstillinger.
+        origin = self.headers.get("Origin")
+        if origin and origin not in (f"http://127.0.0.1:{UI_PORT}", f"http://localhost:{UI_PORT}"):
+            return self.send(403, "{}")
+        if self.path != "/api/settings":
+            return self.send(404, "{}")
+        try:
+            data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            clean = lambda d: {str(k): int(v) for k, v in d.items() if v is not None and 0 <= int(v) <= 50}
+            with lock:
+                if "volumes" in data:
+                    volumes.clear()
+                    volumes.update(clean(data["volumes"]))
+                    save_json(STATE_FILE, volumes)
+                if "tak" in data:
+                    cfg["tak"] = clean(data["tak"])
+                if "aktiv" in data:
+                    cfg["aktiv"] = bool(data["aktiv"])
+                save_json(CONFIG_FILE, cfg)
+            log(f"Innstillinger endret i UI: nivåer {volumes}, tak {cfg['tak']}, aktiv={cfg['aktiv']}")
+            self.send(200, '{"ok": true}')
+        except (ValueError, TypeError, AttributeError) as e:
+            self.send(400, json.dumps({"error": str(e)}))
+
+
+def main():
+    if not CONFIG_FILE.exists():
+        save_json(CONFIG_FILE, cfg)
+    threading.Thread(target=watch_loop, daemon=True).start()
+    server = ThreadingHTTPServer(("127.0.0.1", UI_PORT), UI)
+    url = f"http://127.0.0.1:{UI_PORT}"
+    log(f"UI: {url}")
+    if "--no-browser" not in sys.argv:
+        webbrowser.open(url)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        log("Stoppet.")
