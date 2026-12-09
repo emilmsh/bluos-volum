@@ -1,6 +1,6 @@
 # BluOS-volum
 
-> **English:** Per-input volume memory for DALI Sound Hub and other BluOS players. Remembers the last volume used on each input (HDMI, BluOS/Spotify, optical …) and restores it when you switch, using the local BluOS API. No firmware changes, no cloud. Download `BluOS-volum.exe` from [Releases](../../releases) (Windows 10/11). The UI is in Norwegian.
+> **English:** Per-input volume memory for DALI Sound Hub and other BluOS players. Remembers the last volume used on each input (HDMI, BluOS/Spotify, optical …) and restores it when you switch, using the local BluOS API. No firmware changes, no cloud. Download `BluOS-volum.exe` from [Releases](../../releases) (Windows 10/11). The UI is in Norwegian. **Want it for another player or platform? [Open a request](../../issues/new/choose).**
 
 Ikke tilknyttet DALI eller Lenbrook/Bluesound.
 
@@ -79,7 +79,16 @@ Innstillinger, huskede nivåer og logg lagres i `%LOCALAPPDATA%\BluOS-volum`:
 
 BluOS-API-et har ingen passord. Ikke åpne port 11000 mot internett.
 
-Testet på DALI Sound Hub med BluOS 4.18. Andre BluOS-spillere bør virke, men volumskalaen (`skala` i `innstillinger.json`) og oppførselen ved inngangsbytte kan være annerledes.
+## Støttede enheter, og ønsker om flere
+
+| | Støttet nå | Kan bli aktuelt |
+|---|---|---|
+| **Spiller** | DALI Sound Hub (BluOS 4.18) | Bluesound Node/Powernode/Flex/Pulse, NAD, andre BluOS-spillere |
+| **Kjører på** | Windows 10/11 | Android, Mac, Raspberry Pi, Home Assistant |
+
+Andre BluOS-spillere virker trolig allerede, men volumskalaen (`skala` i `innstillinger.json`) og oppførselen ved inngangsbytte kan være annerledes.
+
+Jeg utvider etter hva folk faktisk trenger. Ønsker du støtte for din spiller eller plattform, eller har du testet den på noe annet, så [legg inn et ønske](../../issues/new/choose). Skjemaet spør etter det jeg trenger for å legge den til.
 
 ## Lisens
 

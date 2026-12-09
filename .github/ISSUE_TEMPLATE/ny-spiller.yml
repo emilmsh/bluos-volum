@@ -1,0 +1,58 @@
+name: "Ny spiller / New player"
+description: "Ønsk støtte for, eller rapporter test på, en annen BluOS-spiller (Bluesound Flex, Node, NAD …)"
+title: "[Spiller] "
+labels: ["spiller"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Takk! Jo mer av dette du fyller ut, jo raskere kan spilleren støttes.
+        *English is fine.*
+  - type: input
+    id: modell
+    attributes:
+      label: "Spiller / Player"
+      description: "Merke og modell"
+      placeholder: "Bluesound Flex 2i"
+    validations:
+      required: true
+  - type: input
+    id: versjon
+    attributes:
+      label: "BluOS-versjon / BluOS version"
+      description: "Står i BluOS-appen under Hjelp/Diagnostikk, eller som version= i /SyncStatus nedenfor"
+      placeholder: "4.18.26"
+  - type: dropdown
+    id: status
+    attributes:
+      label: "Har du prøvd BluOS-volum på den? / Have you tried it?"
+      options:
+        - "Nei, jeg ønsker støtte / No, requesting support"
+        - "Ja, det virker / Yes, it works"
+        - "Ja, delvis / Partly"
+        - "Ja, det virker ikke / Doesn't work"
+    validations:
+      required: true
+  - type: textarea
+    id: innganger
+    attributes:
+      label: "Innganger du vil styre / Inputs you switch between"
+      placeholder: "HDMI ARC og Spotify"
+  - type: input
+    id: skala
+    attributes:
+      label: "Volumskala / Volume scale"
+      description: "Hvilket tall viser appen/spilleren når BluOS-volum viser f.eks. 20? (DALI viser halvparten av API-tallet)"
+  - type: textarea
+    id: syncstatus
+    attributes:
+      label: "Utdata fra /SyncStatus / Output of /SyncStatus"
+      description: |
+        Åpne `http://<spillerens-IP>:11000/SyncStatus` i en nettleser på hjemmenettet og lim inn svaret.
+        **Fjern `mac="…"`** før du limer inn.
+      render: xml
+  - type: textarea
+    id: annet
+    attributes:
+      label: "Annet / Anything else"
+      description: "F.eks. om volumet hopper av seg selv etter et inngangsbytte, eller lignende"

@@ -1,0 +1,42 @@
+name: "Ny plattform / New platform"
+description: "Ønsk at BluOS-volum skal kjøre på noe annet enn Windows (Android, Mac, Raspberry Pi, Home Assistant …)"
+title: "[Plattform] "
+labels: ["plattform"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Tjenesten må kjøre på noe som er på samme nett som spilleren, helst hele tiden.
+        Fortell hva du har, så ser jeg hva som er realistisk. *English is fine.*
+  - type: dropdown
+    id: plattform
+    attributes:
+      label: "Plattform / Platform"
+      options:
+        - "Android"
+        - "Mac"
+        - "Raspberry Pi / Linux"
+        - "Home Assistant"
+        - "NAS (Synology o.l.) / Docker"
+        - "Annet / Other"
+    validations:
+      required: true
+  - type: textarea
+    id: bruk
+    attributes:
+      label: "Hvordan ville du brukt den? / How would you use it?"
+      description: "F.eks. gammel telefon som alltid ligger hjemme, eller en NAS som alltid står på"
+    validations:
+      required: true
+  - type: input
+    id: spiller
+    attributes:
+      label: "Spiller / Player"
+      placeholder: "DALI Sound Hub"
+  - type: dropdown
+    id: teste
+    attributes:
+      label: "Kan du teste en tidlig versjon? / Can you test an early build?"
+      options:
+        - "Ja / Yes"
+        - "Nei / No"
