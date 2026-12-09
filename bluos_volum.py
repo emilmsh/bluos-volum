@@ -376,6 +376,9 @@ class Brain:
 
     def _switch(self, via, inp, vol, t_seen, steered=None):
         scale = cfg["skala"]
+        if steered and steered["target"] == inp and steered["vol"] is not None and vol != steered["vol"]:
+            # Huben tok tilbake det gamle volumet mens vi byttet: rett det som ved et vanlig bytte.
+            steered = None
         if steered and steered["target"] == inp:
             prev = self.current
             self.current, self.pending = inp, {"input": inp, "t": t_seen, "via": via}
