@@ -1,12 +1,15 @@
 # BluOS-volum
 
-> **English:** Per-input volume memory for DALI Sound Hub and other BluOS players. Remembers the last volume used on each input (HDMI, BluOS/Spotify, optical …) and restores it when you switch, using the local BluOS API. No firmware changes, no cloud. Download `BluOS-volum.exe` from [Releases](../../releases) (Windows 10/11). The UI is in Norwegian. **Want it for another player or platform? [Open a request](../../issues/new/choose).**
-
-Ikke tilknyttet DALI eller Lenbrook/Bluesound.
-
 Husker volumnivå per inngang på en DALI Sound Hub (eller annen BluOS-spiller), og setter det tilbake når du bytter inngang. Eksempel: HDMI på 20 og BluOS/Spotify på 12, uten at du må skru hver gang.
 
-Bruker BluOS sitt lokale HTTP-API (port 11000). Ingen endring av firmware, og ingen sky.
+### ⬇️ [Last ned BluOS-volum.exe](https://github.com/emilmsh/bluos-volum/releases/latest/download/BluOS-volum.exe)
+
+Windows 10/11 · trenger ikke Python · finner spilleren selv · [alle versjoner](https://github.com/emilmsh/bluos-volum/releases)<br>
+Windows kan advare første gang fordi exe-en ikke er signert: «Mer info» → «Kjør likevel».
+
+> **English:** Per-input volume memory for DALI Sound Hub and other BluOS players. Remembers the last volume used on each input (HDMI, BluOS/Spotify, optical …) and restores it when you switch, using the local BluOS API. No firmware changes, no cloud. **[Download BluOS-volum.exe](https://github.com/emilmsh/bluos-volum/releases/latest/download/BluOS-volum.exe)** (Windows 10/11). The UI is in Norwegian. **Want it for another player or platform? [Open a request](../../issues/new/choose).**
+
+Bruker BluOS sitt lokale HTTP-API (port 11000). Ingen endring av firmware, og ingen sky. Ikke tilknyttet DALI eller Lenbrook/Bluesound.
 
 ## Slik virker det
 
